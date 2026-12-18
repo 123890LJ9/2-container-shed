@@ -1,0 +1,1006 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>2-Container Shed (Option A) — Interactive 3D Viewer</title>
+<style>
+  :root {
+    --bg: #0b1120;
+    --panel: rgba(15, 23, 42, 0.88);
+    --border: rgba(148, 163, 184, 0.24);
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --green: #10b981;
+    --amber: #f59e0b;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    touch-action: none;
+  }
+  #gl {
+    position: fixed; inset: 0; width: 100%; height: 100%; display: block;
+    cursor: grab;
+  }
+  #gl:active { cursor: grabbing; }
+
+  .hud-top {
+    position: fixed; top: 12px; left: 12px; right: 12px;
+    display: flex; justify-content: space-between; align-items: flex-start;
+    gap: 10px; pointer-events: none; z-index: 10;
+  }
+  .card {
+    background: var(--panel); backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid var(--border); border-radius: 12px;
+    padding: 10px 14px; pointer-events: auto;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  }
+  .title { font-size: 14px; font-weight: 700; letter-spacing: 0.2px; }
+  .sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  .stats {
+    display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px;
+  }
+  .pill {
+    font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 999px;
+    background: rgba(56, 189, 248, 0.14); color: #7dd3fc;
+    border: 1px solid rgba(56, 189, 248, 0.28);
+  }
+  .pill.green {
+    background: rgba(16, 185, 129, 0.15); color: #6ee7b7;
+    border-color: rgba(16, 185, 129, 0.32);
+  }
+  .pill.amber {
+    background: rgba(245, 158, 11, 0.15); color: #fcd34d;
+    border-color: rgba(245, 158, 11, 0.32);
+  }
+
+  .controls-toggle {
+    display: none;
+    background: var(--panel); border: 1px solid var(--border); color: var(--text);
+    border-radius: 10px; padding: 8px 12px; font-size: 12px; font-weight: 600;
+    cursor: pointer; pointer-events: auto;
+  }
+
+  .panel-right {
+    position: fixed; top: 12px; right: 12px; width: 256px;
+    max-height: calc(100vh - 90px); overflow-y: auto;
+    z-index: 12;
+  }
+  .sec-title {
+    font-size: 10.5px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.7px; color: var(--muted); margin: 10px 0 6px;
+  }
+  .sec-title:first-child { margin-top: 0; }
+  .btn-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+  }
+  .btn {
+    background: rgba(30, 41, 59, 0.9); color: var(--text);
+    border: 1px solid var(--border); border-radius: 8px;
+    padding: 6px 8px; font-size: 11.5px; font-weight: 600;
+    cursor: pointer; transition: all 0.14s ease; text-align: center;
+  }
+  .btn:hover { background: rgba(51, 65, 85, 0.95); border-color: rgba(148,163,184,0.45); }
+  .btn.active {
+    background: rgba(14, 165, 233, 0.26); border-color: var(--accent); color: #e0f2fe;
+  }
+  .btn.green.active {
+    background: rgba(16, 185, 129, 0.24); border-color: var(--green); color: #d1fae5;
+  }
+  .toggles { display: flex; flex-direction: column; gap: 6px; }
+  .tog {
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 12px; cursor: pointer; padding: 4px 2px; user-select: none;
+  }
+  .tog input { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; }
+
+  .legend {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 5px 8px; margin-top: 6px;
+    font-size: 11px; color: var(--muted);
+  }
+  .leg-item { display: flex; align-items: center; gap: 6px; }
+  .swatch { width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; }
+
+  .hud-bottom {
+    position: fixed; bottom: 12px; left: 12px; right: 12px;
+    display: flex; justify-content: space-between; align-items: flex-end;
+    pointer-events: none; z-index: 10;
+  }
+  .hint {
+    font-size: 11px; color: var(--muted); padding: 7px 11px;
+  }
+
+  @media (max-width: 760px) {
+    .controls-toggle { display: inline-flex; align-items: center; gap: 6px; }
+    .panel-right {
+      top: 56px; right: 12px; width: 235px;
+      display: none;
+    }
+    .panel-right.open { display: block; }
+    .hud-top { flex-wrap: nowrap; }
+    .title { font-size: 13px; }
+    .hint { display: none; }
+  }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<div class="hud-top">
+  <div class="card" style="max-width: 440px;">
+    <div class="title">2-Container Shed — Option A (Flat-Bottom Cantilever)</div>
+    <div class="sub">Two 40' Containers • 30' Clear Center • 10' Zero-Column Sawmill Bay • 6 Trusses @ 8' OC</div>
+    <div class="stats">
+      <span class="pill green" id="statSawmill">Sawmill: 9'-6" Clear</span>
+      <span class="pill" id="statCenter">Center: 13'-4" Clear</span>
+      <span class="pill amber" id="statRidge">Ridge: 18'-7"</span>
+      <span class="pill">56' W × 42' L</span>
+    </div>
+  </div>
+  <button class="controls-toggle" id="btnMenu">⚙ Controls</button>
+</div>
+
+<div class="card panel-right" id="panelRight">
+  <div class="sec-title">Container Height</div>
+  <div class="btn-grid">
+    <button class="btn active" id="btnStd">Std 8'-6"</button>
+    <button class="btn" id="btnHC">High Cube 9'-6"</button>
+  </div>
+
+  <div class="sec-title">Camera Views</div>
+  <div class="btn-grid">
+    <button class="btn active" data-view="hero">3/4 Hero</button>
+    <button class="btn" data-view="sawmill">Sawmill Bay</button>
+    <button class="btn" data-view="section">Cross-Section</button>
+    <button class="btn" data-view="cantilever">Cantilever Close</button>
+    <button class="btn" data-view="under">Inside Center</button>
+    <button class="btn" data-view="top">Top Plan</button>
+  </div>
+
+  <div class="sec-title">Metal Roof Mode</div>
+  <div class="btn-grid" style="grid-template-columns: 1fr 1fr 1fr;">
+    <button class="btn" data-roof="off">Off</button>
+    <button class="btn active" data-roof="glass">Ghost</button>
+    <button class="btn" data-roof="solid">Solid</button>
+  </div>
+
+  <div class="sec-title">Layers &amp; References</div>
+  <div class="toggles">
+    <label class="tog"><span>Cedar 2x6 Purlins &amp; Fascia</span><input type="checkbox" id="chkPurlins" checked></label>
+    <label class="tog"><span>Steel Gussets &amp; Tie Rods</span><input type="checkbox" id="chkSteel" checked></label>
+    <label class="tog"><span>Portable Sawmill + Log</span><input type="checkbox" id="chkSawmill" checked></label>
+    <label class="tog"><span>Sawmill 10' Clear Zone</span><input type="checkbox" id="chkEnvelope" checked></label>
+    <label class="tog"><span>Center Tractor Ref (10' H)</span><input type="checkbox" id="chkTractor" checked></label>
+  </div>
+
+  <div class="sec-title">Material Key</div>
+  <div class="legend">
+    <div class="leg-item"><span class="swatch" style="background:#9a5b25"></span>Green Oak</div>
+    <div class="leg-item"><span class="swatch" style="background:#b84a27"></span>E. Red Cedar</div>
+    <div class="leg-item"><span class="swatch" style="background:#334155"></span>A36 Steel</div>
+    <div class="leg-item"><span class="swatch" style="background:#dc2626"></span>7/8" HDG Rod</div>
+    <div class="leg-item"><span class="swatch" style="background:#47627a"></span>40' Container</div>
+    <div class="leg-item"><span class="swatch" style="background:#10b981"></span>Clear Zone</div>
+  </div>
+</div>
+
+<div class="hud-bottom">
+  <div class="card hint">
+    Drag: Orbit 360° &nbsp;•&nbsp; Scroll / Pinch: Zoom &nbsp;•&nbsp; Right-Drag / 2-Finger: Pan &nbsp;•&nbsp; ~4,050 BF Oak + 1,400 BF Cedar
+  </div>
+</div>
+
+<script>
+(function() {
+  const canvas = document.getElementById('gl');
+  const gl = canvas.getContext('webgl', { antialias: true, alpha: false });
+  if (!gl) {
+    document.body.innerHTML = '<div style="padding:24px;color:#fff">WebGL is unavailable in this browser.</div>';
+    return;
+  }
+
+  // --- Shaders ---
+  const vsSrc = `
+    attribute vec3 aPos;
+    attribute vec3 aNorm;
+    attribute vec4 aCol;
+    uniform mat4 uMVP;
+    varying vec3 vNorm;
+    varying vec4 vCol;
+    varying vec3 vPos;
+    void main() {
+      gl_Position = uMVP * vec4(aPos, 1.0);
+      vNorm = aNorm;
+      vCol = aCol;
+      vPos = aPos;
+    }
+  `;
+  const fsSrc = `
+    precision mediump float;
+    varying vec3 vNorm;
+    varying vec4 vCol;
+    varying vec3 vPos;
+    uniform float uIsLine;
+    void main() {
+      if (uIsLine > 0.5) {
+        gl_FragColor = vCol;
+        return;
+      }
+      vec3 n = normalize(vNorm);
+      vec3 l1 = normalize(vec3(0.55, 0.88, 0.42));
+      vec3 l2 = normalize(vec3(-0.65, 0.35, -0.55));
+      float d1 = max(dot(n, l1), 0.0);
+      float d2 = max(dot(n, l2), 0.0);
+      float hemi = 0.5 + 0.5 * n.y;
+      float light = 0.36 + 0.52 * d1 + 0.20 * d2 + 0.14 * hemi;
+      vec3 col = vCol.rgb * light;
+      // Subtle atmospheric depth tint
+      gl_FragColor = vec4(col, vCol.a);
+    }
+  `;
+
+  function compile(type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      throw new Error(gl.getShaderInfoLog(s));
+    }
+    return s;
+  }
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsSrc));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsSrc));
+  gl.linkProgram(prog);
+  gl.useProgram(prog);
+
+  const locPos = gl.getAttribLocation(prog, 'aPos');
+  const locNorm = gl.getAttribLocation(prog, 'aNorm');
+  const locCol = gl.getAttribLocation(prog, 'aCol');
+  const locMVP = gl.getUniformLocation(prog, 'uMVP');
+  const locIsLine = gl.getUniformLocation(prog, 'uIsLine');
+
+  // --- Matrix Math (Column-major Float32Array) ---
+  function mat4Mul(a, b) {
+    const o = new Float32Array(16);
+    for (let c = 0; c < 4; c++) {
+      for (let r = 0; r < 4; r++) {
+        o[c*4+r] = a[r]*b[c*4] + a[4+r]*b[c*4+1] + a[8+r]*b[c*4+2] + a[12+r]*b[c*4+3];
+      }
+    }
+    return o;
+  }
+  function mat4Persp(fovyRad, aspect, near, far) {
+    const f = 1.0 / Math.tan(fovyRad / 2);
+    const nf = 1 / (near - far);
+    return new Float32Array([
+      f/aspect, 0, 0, 0,
+      0, f, 0, 0,
+      0, 0, (far+near)*nf, -1,
+      0, 0, 2*far*near*nf, 0
+    ]);
+  }
+  function mat4LookAt(eye, target, up) {
+    let zx = eye[0]-target[0], zy = eye[1]-target[1], zz = eye[2]-target[2];
+    let zl = Math.hypot(zx, zy, zz) || 1; zx /= zl; zy /= zl; zz /= zl;
+    let xx = up[1]*zz - up[2]*zy, xy = up[2]*zx - up[0]*zz, xz = up[0]*zy - up[1]*zx;
+    let xl = Math.hypot(xx, xy, xz) || 1; xx /= xl; xy /= xl; xz /= xl;
+    let yx = zy*xz - zz*xy, yy = zz*xx - zx*xz, yz = zx*xy - zy*xx;
+    return new Float32Array([
+      xx, yx, zx, 0,
+      xy, yy, zy, 0,
+      xz, yz, zz, 0,
+      -(xx*eye[0]+xy*eye[1]+xz*eye[2]),
+      -(yx*eye[0]+yy*eye[1]+yz*eye[2]),
+      -(zx*eye[0]+zy*eye[1]+zz*eye[2]),
+      1
+    ]);
+  }
+
+  // --- Mesh Builder ---
+  class MeshBuilder {
+    constructor() {
+      this.pos = [];
+      this.norm = [];
+      this.col = [];
+    }
+    addQuad(p0, p1, p2, p3, n, c) {
+      const pts = [p0, p1, p2, p0, p2, p3];
+      for (const p of pts) {
+        this.pos.push(p[0], p[1], p[2]);
+        this.norm.push(n[0], n[1], n[2]);
+        this.col.push(c[0], c[1], c[2], c[3]);
+      }
+    }
+    // Axis-aligned or Z-rotated box centered at (cx, cy, cz) with size (sx, sy, sz)
+    addBox(cx, cy, cz, sx, sy, sz, c, rotZ = 0) {
+      const hx = sx * 0.5, hy = sy * 0.5, hz = sz * 0.5;
+      const co = Math.cos(rotZ), si = Math.sin(rotZ);
+      const tf = (x, y, z) => [cx + x*co - y*si, cy + x*si + y*co, cz + z];
+      const tn = (x, y, z) => [x*co - y*si, x*si + y*co, z];
+
+      const v000 = tf(-hx,-hy,-hz), v100 = tf(hx,-hy,-hz), v110 = tf(hx,hy,-hz), v010 = tf(-hx,hy,-hz);
+      const v001 = tf(-hx,-hy, hz), v101 = tf(hx,-hy, hz), v111 = tf(hx,hy, hz), v011 = tf(-hx,hy, hz);
+
+      this.addQuad(v001, v101, v111, v011, tn(0,0,1), c);   // +Z
+      this.addQuad(v100, v000, v010, v110, tn(0,0,-1), c);  // -Z
+      this.addQuad(v011, v111, v110, v010, tn(0,1,0), c);   // +Y
+      this.addQuad(v000, v100, v101, v001, tn(0,-1,0), c);  // -Y
+      this.addQuad(v101, v100, v110, v111, tn(1,0,0), c);   // +X
+      this.addQuad(v000, v001, v011, v010, tn(-1,0,0), c);  // -X
+    }
+    // Oriented beam in XY plane from (x1,y1) to (x2,y2) at z with depth (in-plane) and thickness (z)
+    addBeamXY(x1, y1, x2, y2, z, depth, thick, c) {
+      const dx = x2 - x1, dy = y2 - y1;
+      const len = Math.hypot(dx, dy);
+      if (len < 1e-4) return;
+      const ang = Math.atan2(dy, dx);
+      this.addBox((x1+x2)*0.5, (y1+y2)*0.5, z, len, depth, thick, c, ang);
+    }
+    // 3D strut between any two points (p1 -> p2) with square cross-section w x w
+    addStrut3D(p1, p2, w, c) {
+      const dx = p2[0]-p1[0], dy = p2[1]-p1[1], dz = p2[2]-p1[2];
+      const len = Math.hypot(dx, dy, dz);
+      if (len < 1e-4) return;
+      const ux = dx/len, uy = dy/len, uz = dz/len;
+      let rx = -uz, ry = 0, rz = ux;
+      let rl = Math.hypot(rx, ry, rz);
+      if (rl < 1e-3) { rx = 1; ry = 0; rz = 0; rl = 1; }
+      rx /= rl; ry /= rl; rz /= rl;
+      const bx = uy*rz - uz*ry, by = uz*rx - ux*rz, bz = ux*ry - uy*rx;
+      const hw = w * 0.5;
+      const off = (p, sr, sb) => [p[0]+sr*hw*rx+sb*hw*bx, p[1]+sr*hw*ry+sb*hw*by, p[2]+sr*hw*rz+sb*hw*bz];
+      const a0 = off(p1,-1,-1), a1 = off(p1,1,-1), a2 = off(p1,1,1), a3 = off(p1,-1,1);
+      const b0 = off(p2,-1,-1), b1 = off(p2,1,-1), b2 = off(p2,1,1), b3 = off(p2,-1,1);
+      this.addQuad(a0, a1, b1, b0, [-bx,-by,-bz], c);
+      this.addQuad(a1, a2, b2, b1, [rx,ry,rz], c);
+      this.addQuad(a2, a3, b3, b2, [bx,by,bz], c);
+      this.addQuad(a3, a0, b0, b3, [-rx,-ry,-rz], c);
+    }
+    // Cylinder along Z-axis (for sawmill logs!)
+    addCylZ(cx, cy, cz, r, len, segs, c) {
+      const hz = len * 0.5;
+      for (let i = 0; i < segs; i++) {
+        const a0 = (i / segs) * Math.PI * 2;
+        const a1 = ((i + 1) / segs) * Math.PI * 2;
+        const x0 = Math.cos(a0)*r, y0 = Math.sin(a0)*r;
+        const x1 = Math.cos(a1)*r, y1 = Math.sin(a1)*r;
+        const am = (a0+a1)*0.5;
+        const n = [Math.cos(am), Math.sin(am), 0];
+        this.addQuad([cx+x0,cy+y0,cz+hz],[cx+x1,cy+y1,cz+hz],[cx+x1,cy+y1,cz-hz],[cx+x0,cy+y0,cz-hz], n, c);
+        // End caps (lighter wood end-grain)
+        const ec = [Math.min(1, c[0]*1.35), Math.min(1, c[1]*1.32), Math.min(1, c[2]*1.25), c[3]];
+        this.addQuad([cx,cy,cz+hz],[cx+x0,cy+y0,cz+hz],[cx+x1,cy+y1,cz+hz],[cx,cy,cz+hz], [0,0,1], ec);
+        this.addQuad([cx,cy,cz-hz],[cx+x1,cy+y1,cz-hz],[cx+x0,cy+y0,cz-hz],[cx,cy,cz-hz], [0,0,-1], ec);
+      }
+    }
+    build() {
+      const bPos = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, bPos);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(this.pos), gl.STATIC_DRAW);
+      const bNorm = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, bNorm);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(this.norm), gl.STATIC_DRAW);
+      const bCol = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, bCol);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(this.col), gl.STATIC_DRAW);
+      return { bPos, bNorm, bCol, count: this.pos.length / 3 };
+    }
+  }
+
+  class LineBuilder {
+    constructor() { this.pos = []; this.col = []; }
+    addLine(p1, p2, c) {
+      this.pos.push(p1[0],p1[1],p1[2], p2[0],p2[1],p2[2]);
+      this.col.push(c[0],c[1],c[2],c[3], c[0],c[1],c[2],c[3]);
+    }
+    addWireBox(x0,y0,z0, x1,y1,z1, c) {
+      this.addLine([x0,y0,z0],[x1,y0,z0],c); this.addLine([x1,y0,z0],[x1,y0,z1],c);
+      this.addLine([x1,y0,z1],[x0,y0,z1],c); this.addLine([x0,y0,z1],[x0,y0,z0],c);
+      this.addLine([x0,y1,z0],[x1,y1,z0],c); this.addLine([x1,y1,z0],[x1,y1,z1],c);
+      this.addLine([x1,y1,z1],[x0,y1,z1],c); this.addLine([x0,y1,z1],[x0,y1,z0],c);
+      this.addLine([x0,y0,z0],[x0,y1,z0],c); this.addLine([x1,y0,z0],[x1,y1,z0],c);
+      this.addLine([x1,y0,z1],[x1,y1,z1],c); this.addLine([x0,y0,z1],[x0,y1,z1],c);
+    }
+    build() {
+      const bPos = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, bPos);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(this.pos), gl.STATIC_DRAW);
+      const bCol = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, bCol);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(this.col), gl.STATIC_DRAW);
+      return { bPos, bCol, count: this.pos.length / 3 };
+    }
+  }
+
+  // --- Palette ---
+  const C = {
+    ground:    [0.14, 0.19, 0.16, 1.0],
+    gravel:    [0.24, 0.27, 0.30, 1.0],
+    concrete:  [0.62, 0.65, 0.68, 1.0],
+    contBody:  [0.28, 0.39, 0.49, 1.0],
+    contRib:   [0.23, 0.33, 0.42, 1.0],
+    contFrame: [0.16, 0.22, 0.29, 1.0],
+    contCast:  [0.10, 0.13, 0.18, 1.0],
+    oakChord:  [0.62, 0.37, 0.15, 1.0],
+    oakCore:   [0.72, 0.45, 0.19, 1.0],
+    oakSill:   [0.48, 0.27, 0.11, 1.0],
+    cedar:     [0.72, 0.29, 0.16, 1.0],
+    cedarTrim: [0.60, 0.23, 0.13, 1.0],
+    steel:     [0.20, 0.25, 0.32, 1.0],
+    tieRod:    [0.86, 0.18, 0.18, 1.0],
+    roofSolid: [0.76, 0.80, 0.85, 1.0],
+    roofGlass: [0.46, 0.74, 0.94, 0.32],
+    skylight:  [0.85, 0.96, 1.00, 0.46],
+    gutter:    [0.28, 0.33, 0.39, 1.0],
+    millOrange:[0.88, 0.38, 0.08, 1.0],
+    millSteel: [0.22, 0.25, 0.29, 1.0],
+    logBark:   [0.36, 0.24, 0.15, 1.0],
+    tractor:   [0.14, 0.48, 0.26, 0.88],
+    tire:      [0.12, 0.13, 0.15, 1.0],
+    envFill:   [0.06, 0.72, 0.50, 0.13],
+    envLine:   [0.10, 0.85, 0.58, 0.92],
+  };
+
+  // --- State ---
+  const state = {
+    isHC: false,
+    roofMode: 'glass', // 'off' | 'glass' | 'solid'
+    purlins: true,
+    steel: true,
+    sawmill: true,
+    envelope: true,
+    tractor: true,
+  };
+
+  const X_SHIFT = -19.5; // Center 56' shed cleanly on X=0
+  const ux = u => u + X_SHIFT;
+  const PITCH = 0.25; // 3:12
+  const THETA = Math.atan(PITCH);
+  const COS_T = Math.cos(THETA);
+  const SIN_T = Math.sin(THETA);
+  const TRUSS_Z = [-19.65, -11.79, -3.93, 3.93, 11.79, 19.65];
+
+  let meshes = {};
+
+  function disposeMeshes() {
+    for (const k of Object.keys(meshes)) {
+      const m = meshes[k];
+      if (!m) continue;
+      if (m.bPos) gl.deleteBuffer(m.bPos);
+      if (m.bNorm) gl.deleteBuffer(m.bNorm);
+      if (m.bCol) gl.deleteBuffer(m.bCol);
+    }
+    meshes = {};
+  }
+
+  function buildScene() {
+    disposeMeshes();
+    const padH = 0.667;
+    const contH = state.isHC ? 9.5 : 8.5;
+    const contTop = padH + contH;
+    const sillH = 0.333; // 4x8 flat oak sill
+    const sillTop = contTop + sillH; // 9.50 Std / 10.50 HC
+
+    // Update HUD badges
+    const fmtFtIn = v => {
+      const ft = Math.floor(v);
+      const inch = Math.round((v - ft) * 12);
+      return inch === 12 ? `${ft+1}'-0"` : `${ft}'-${inch}"`;
+    };
+    const yTop48 = sillTop + 0.85;
+    const yTopRidge = yTop48 + PITCH * (48.0 - 15.0);
+    const dRaftVert = (10 / 12) / COS_T; // 0.859'
+    const yUnderInner = (yTop48 + PITCH * (48.0 - 30.0)) - dRaftVert;
+    const yTieBot = yUnderInner - (8 / 12);
+
+    document.getElementById('statSawmill').textContent = `Sawmill: ${fmtFtIn(sillTop)} Clear`;
+    document.getElementById('statCenter').textContent = `Center: ${fmtFtIn(yTieBot)} Clear`;
+    document.getElementById('statRidge').textContent = `Ridge: ${fmtFtIn(yTopRidge)}`;
+
+    const yTopRight = u => yTop48 + PITCH * (48.0 - u);
+    const yTopLeft  = u => yTopRidge - PITCH * (15.0 - u);
+
+    // 1. Base (Ground + Pads + Containers + Oak Timber Frame)
+    const mbBase = new MeshBuilder();
+    const lbGrid = new LineBuilder();
+
+    // Ground & gravel pad
+    mbBase.addBox(0, -0.25, 0, 140, 0.5, 120, C.ground);
+    mbBase.addBox(ux(20), 0.02, 0, 68, 0.04, 52, C.gravel);
+    // Subtle ground grid lines
+    for (let x = -50; x <= 50; x += 5) {
+      lbGrid.addLine([x, 0.05, -45], [x, 0.05, 45], [0.35, 0.42, 0.50, 0.22]);
+    }
+    for (let z = -45; z <= 45; z += 5) {
+      lbGrid.addLine([-50, 0.05, z], [50, 0.05, z], [0.35, 0.42, 0.50, 0.22]);
+    }
+
+    // Helper: Add one 40' shipping container centered at uCenter
+    function addContainer(uCenter) {
+      const cx = ux(uCenter);
+      // 4 Concrete pads under corners + 2 mid support piers
+      for (const du of [-3.6, 3.6]) {
+        for (const dz of [-19.4, 0, 19.4]) {
+          mbBase.addBox(ux(uCenter + du), padH * 0.5, dz, 1.8, padH, 2.2, C.concrete);
+        }
+      }
+      // Main shell
+      mbBase.addBox(cx, padH + contH * 0.5, 0, 7.8, contH - 0.25, 39.7, C.contBody);
+      // Top & bottom perimeter steel rails
+      for (const du of [-3.92, 3.92]) {
+        mbBase.addBox(ux(uCenter + du), contTop - 0.2, 0, 0.22, 0.4, 40.0, C.contFrame);
+        mbBase.addBox(ux(uCenter + du), padH + 0.2, 0, 0.22, 0.4, 40.0, C.contFrame);
+      }
+      // 4 corner vertical steel posts + 8 ISO corner castings
+      for (const du of [-3.9, 3.9]) {
+        for (const dz of [-19.88, 19.88]) {
+          mbBase.addBox(ux(uCenter + du), padH + contH * 0.5, dz, 0.26, contH, 0.26, C.contFrame);
+          mbBase.addBox(ux(uCenter + du), contTop - 0.25, dz, 0.45, 0.5, 0.45, C.contCast);
+          mbBase.addBox(ux(uCenter + du), padH + 0.25, dz, 0.45, 0.5, 0.45, C.contCast);
+        }
+      }
+      // Corrugated side ribs along 40' length
+      for (let z = -18.8; z <= 18.8; z += 1.25) {
+        mbBase.addBox(ux(uCenter - 3.94), padH + contH * 0.5, z, 0.14, contH - 0.85, 0.45, C.contRib);
+        mbBase.addBox(ux(uCenter + 3.94), padH + contH * 0.5, z, 0.14, contH - 0.85, 0.45, C.contRib);
+      }
+      // Front end double doors + lock bars at +Z end
+      mbBase.addBox(cx, padH + contH * 0.5, 19.95, 7.3, contH - 0.6, 0.1, C.contRib);
+      mbBase.addBox(cx, padH + contH * 0.5, 20.02, 0.08, contH - 0.6, 0.06, C.contCast);
+      for (const dx of [-2.4, -0.9, 0.9, 2.4]) {
+        mbBase.addBox(cx + dx, padH + contH * 0.5, 20.06, 0.08, contH - 0.9, 0.08, C.concrete);
+      }
+      // Continuous 4x8 flat oak sill plates on both top rails
+      for (const du of [-3.67, 3.67]) {
+        mbBase.addBox(ux(uCenter + du), contTop + sillH * 0.5, 0, 0.667, sillH, 40.0, C.oakSill);
+      }
+    }
+    addContainer(-4.0); // Container A: u = -8..0
+    addContainer(34.0); // Container B: u = 30..38
+
+    // --- 6 Option A 2"-4"-2" Double-Shear Sandwich Oak Trusses ---
+    const mbSteel = new MeshBuilder();
+    const plyT = 2 / 12;      // 2" outer ply
+    const plyOff = 0.25;      // centered at z +/- 3" -> exact 4" clear core gap
+    const coreT = 3.92 / 12;  // 4" oak core (tiny inset avoids z-fight)
+    const d2x10 = 10 / 12;
+    const d2x8 = 8 / 12;
+    const w4x6 = 6 / 12;
+
+    const yCantMid = sillTop + d2x8 * 0.5;
+    const yCantTop = sillTop + d2x8;
+    const yTieMid  = yUnderInner - d2x8 * 0.5;
+    const yTopAt = (u) => (u <= 15.0 ? yTopLeft(u) : yTopRight(u));
+    const yMidRaft = (u) => yTopAt(u) - dRaftVert * 0.5;
+
+    for (const zt of TRUSS_Z) {
+      // Twin outer plies (2" thick each, spaced 4" apart)
+      for (const sgn of [-1, 1]) {
+        const zp = zt + sgn * plyOff;
+        // Left continuous top chord (u = -9 to u = 15)
+        mbBase.addBeamXY(ux(-9.0), yMidRaft(-9.0), ux(15.0), yMidRaft(15.0), zp, d2x10, plyT, C.oakChord);
+        // Right continuous top chord (u = 15 to u = 48.0 sawmill nose!)
+        mbBase.addBeamXY(ux(15.0), yMidRaft(15.0), ux(48.0), yMidRaft(48.0), zp, d2x10, plyT, C.oakChord);
+        // Center 30' bottom uplift chord (u = 0 to u = 30)
+        mbBase.addBox(ux(15.0), yTieMid, zp, 30.6, d2x8, plyT, C.oakChord);
+        // Right Sawmill Cantilever Flat Bottom Chord (u = 30 to u = 48.0 — 18' flat!)
+        mbBase.addBox(ux(39.0), yCantMid, zp, 18.2, d2x8, plyT, C.oakChord);
+        // Left Container Bottom Tie (u = -8 to u = 0)
+        mbBase.addBox(ux(-4.0), yCantMid, zp, 8.2, d2x8, plyT, C.oakChord);
+      }
+
+      // Inner 4x6 Oak Core (sandwiched cleanly inside the 4" gap!)
+      // Center King Post (u = 15)
+      mbBase.addBeamXY(ux(15.0), yTieMid, ux(15.0), yMidRaft(15.0) - 0.1, zt, w4x6, coreT, C.oakCore);
+      // 2 Center Diagonal Struts (King post bottom -> top chord midpoints u=7.5 and u=22.5)
+      mbBase.addBeamXY(ux(15.0), yTieMid + 0.1, ux(7.5),  yMidRaft(7.5) - 0.15,  zt, w4x6, coreT, C.oakCore);
+      mbBase.addBeamXY(ux(15.0), yTieMid + 0.1, ux(22.5), yMidRaft(22.5) - 0.15, zt, w4x6, coreT, C.oakCore);
+
+      // Left Container Stub Posts & Back-Span Diagonal
+      mbBase.addBeamXY(ux(-7.67), yCantMid, ux(-7.67), yMidRaft(-7.67), zt, w4x6, coreT, C.oakCore);
+      mbBase.addBeamXY(ux(-0.33), yCantMid, ux(-0.33), yMidRaft(-0.33), zt, w4x6, coreT, C.oakCore);
+      mbBase.addBeamXY(ux(-7.67), yCantMid + 0.1, ux(-0.33), yMidRaft(-0.33) - 0.15, zt, w4x6, coreT, C.oakCore);
+
+      // Right Container B Stub Posts, Back-Span Diagonal & Cantilever Webs (ZERO braces below sillTop!)
+      mbBase.addBeamXY(ux(30.33), yCantMid, ux(30.33), yMidRaft(30.33), zt, w4x6, coreT, C.oakCore);
+      mbBase.addBeamXY(ux(37.67), yCantMid, ux(37.67), yMidRaft(37.67), zt, w4x6, coreT, C.oakCore);
+      mbBase.addBeamXY(ux(37.67), yCantMid + 0.1, ux(30.33), yMidRaft(30.33) - 0.15, zt, w4x6, coreT, C.oakCore);
+      // Cantilever Diagonal Web (outer fulcrum top u=37.67 -> mid-cantilever bottom u=43.0)
+      mbBase.addBeamXY(ux(37.67), yMidRaft(37.67) - 0.15, ux(43.0), yCantMid + 0.05, zt, w4x6, coreT, C.oakCore);
+      // Mid-Cantilever Vertical Strut (u = 43.0)
+      mbBase.addBeamXY(ux(43.0), yCantMid, ux(43.0), yMidRaft(43.0), zt, w4x6 * 0.85, coreT, C.oakCore);
+
+      // --- Steel Gussets, Container U-Saddles & 7/8" HDG Tie Rod ---
+      // 7/8" HDG Steel Tie Rod running right down the 4" gap between twin 2x8s
+      mbSteel.addBox(ux(15.0), yTieMid, zt, 31.2, 0.12, 0.12, C.tieRod);
+      // Center HDG Turnbuckle
+      mbSteel.addBox(ux(15.0), yTieMid, zt, 1.3, 0.28, 0.28, C.tieRod);
+
+      // Steel outer cheek plates on both sides of 2"-4"-2" sandwich
+      for (const sgn of [-1, 1]) {
+        const zg = zt + sgn * 0.365;
+        // J1 Ridge Peak Cheek Plates
+        mbSteel.addBox(ux(15.0), yMidRaft(15.0) - 0.12, zg, 2.4, 1.15, 0.04, C.steel);
+        // J2 Left & Right Inner Heel Plates + Rod Anchor Lug
+        mbSteel.addBox(ux(0.0),  yTieMid + 0.2, zg, 1.8, 1.5, 0.05, C.steel);
+        mbSteel.addBox(ux(30.0), yTieMid + 0.2, zg, 1.8, 1.5, 0.05, C.steel);
+        // J3 Outer Fulcrum Top Cheek Plates (u=37.67 & u=-7.67)
+        mbSteel.addBox(ux(37.67), yMidRaft(37.67), zg, 1.3, 1.0, 0.04, C.steel);
+        mbSteel.addBox(ux(-7.67), yMidRaft(-7.67), zg, 1.3, 1.0, 0.04, C.steel);
+        // J4 Cantilever Nose Cheek Plates (u=47.2)
+        mbSteel.addBox(ux(47.2), yCantMid + 0.22, zg, 1.9, 0.95, 0.04, C.steel);
+      }
+      // J2 Welded 1/2" Rod Bearing Lugs on outboard side of inner heels
+      mbSteel.addBox(ux(-0.92), yTieMid, zt, 0.15, 0.55, 0.72, C.steel);
+      mbSteel.addBox(ux(30.92), yTieMid, zt, 0.15, 0.55, 0.72, C.steel);
+      // J3 Welded Container Uplift U-Saddles at all 4 container top rails
+      for (const uRail of [-7.67, -0.33, 30.33, 37.67]) {
+        mbSteel.addBox(ux(uRail), sillTop + 0.12, zt, 0.95, 1.15, 0.82, C.steel);
+      }
+    }
+
+    // Longitudinal 2x6 Oak Center Strongback tying all 6 trusses at king post base + End-bay X-bracing
+    mbBase.addBox(ux(15.0), yTieMid + 0.35, 0, 0.18, 0.5, 39.6, C.oakSill);
+    for (const zBay of [[-19.65, -11.79], [11.79, 19.65]]) {
+      mbBase.addStrut3D([ux(15.0), yTieMid + 0.3, zBay[0]], [ux(15.0), yMidRaft(15.0) - 0.3, zBay[1]], 0.22, C.oakSill);
+      mbBase.addStrut3D([ux(15.0), yMidRaft(15.0) - 0.3, zBay[0]], [ux(15.0), yTieMid + 0.3, zBay[1]], 0.22, C.oakSill);
+    }
+
+    // 2. Eastern Red Cedar 2x6 Purlins (sitting flush ON TOP of top chords!) & Fascia
+    const mbPurlins = new MeshBuilder();
+    const purH = 0.50; // 6" deep on edge
+    const purW = 0.167; // 2" wide
+    const purLen = 42.0; // 40' + 1' gable overhang each end
+
+    // Left slope purlins (u from -8.8 up to 14.6)
+    for (let s = 0.4; s <= 24.4; s += 2.5) {
+      const u = 15.0 - s * COS_T;
+      if (u < -8.9) break;
+      const yt = yTopLeft(u);
+      // Center of purlin offset +purH/2 along outward normal (-sin, +cos)
+      const cx = ux(u) - (purH * 0.5) * SIN_T;
+      const cy = yt + (purH * 0.5) * COS_T;
+      mbPurlins.addBox(cx, cy, 0, purW, purH, purLen, C.cedar, THETA);
+    }
+    // Right slope purlins (u from 15.4 down to 47.9)
+    for (let s = 0.4; s <= 34.0; s += 2.5) {
+      const u = 15.0 + s * COS_T;
+      if (u > 47.95) break;
+      const yt = yTopRight(u);
+      const cx = ux(u) + (purH * 0.5) * SIN_T;
+      const cy = yt + (purH * 0.5) * COS_T;
+      mbPurlins.addBox(cx, cy, 0, purW, purH, purLen, C.cedar, -THETA);
+    }
+    // Cedar Eave Fascia boards at Left (-9.0) & Sawmill Right (+48.0) + 6" Gutter on Sawmill Side
+    mbPurlins.addBox(ux(-9.08), yTopLeft(-9.0) + 0.15, 0, 0.16, 0.95, purLen, C.cedarTrim);
+    mbPurlins.addBox(ux(48.10), yTopRight(48.0) + 0.15, 0, 0.16, 0.95, purLen, C.cedarTrim);
+    // Sawmill side 6" Gutter + 2 Downspouts (diverting rain off sawmill pad!)
+    mbPurlins.addBox(ux(48.45), yTopRight(48.0) + 0.25, 0, 0.45, 0.42, purLen + 0.2, C.gutter);
+    for (const zd of [-20.7, 20.7]) {
+      mbPurlins.addBox(ux(48.35), (yTopRight(48.0) + 0.1) * 0.5, zd, 0.25, yTopRight(48.0) + 0.1, 0.25, C.gutter);
+    }
+
+    // 3. Metal Roof Panels (Solid & Ghost/Translucent)
+    function buildRoof(isGlass) {
+      const mb = new MeshBuilder();
+      const col = isGlass ? C.roofGlass : C.roofSolid;
+      const offN = purH + 0.08; // sits cleanly on top of cedar purlins
+      // Left slope (u = -9.15 to 15.0)
+      const L_len = Math.hypot(24.15, 24.15 * PITCH);
+      const L_uMid = (-9.15 + 15.0) * 0.5;
+      const L_yMid = yTopLeft(L_uMid);
+      mb.addBox(ux(L_uMid) - offN*SIN_T, L_yMid + offN*COS_T, 0, L_len, 0.09, purLen + 0.3, col, THETA);
+
+      // Right slope (u = 15.0 to 48.25)
+      const R_len = Math.hypot(33.25, 33.25 * PITCH);
+      const R_uMid = (15.0 + 48.25) * 0.5;
+      const R_yMid = yTopRight(R_uMid);
+      mb.addBox(ux(R_uMid) + offN*SIN_T, R_yMid + offN*COS_T, 0, R_len, 0.09, purLen + 0.3, col, -THETA);
+
+      // Ridge Cap
+      mb.addBox(ux(15.0), yTopRidge + offN + 0.09, 0, 1.2, 0.14, purLen + 0.4, isGlass ? [0.35,0.62,0.85,0.5] : C.gutter);
+
+      // Translucent Skylight Strips over Sawmill Bay (3 panels)
+      if (!isGlass) {
+        const S_len = Math.hypot(8.0, 8.0 * PITCH);
+        const S_uMid = 43.0;
+        const S_yMid = yTopRight(S_uMid);
+        for (const zs of [-10, 0, 10]) {
+          mb.addBox(ux(S_uMid) + (offN+0.03)*SIN_T, S_yMid + (offN+0.03)*COS_T, zs, S_len, 0.06, 3.0, C.skylight, -THETA);
+        }
+      }
+      return mb.build();
+    }
+
+    // 4. Scale Portable Sawmill + Log under 10' Sawmill Wing (u = 38..48)
+    const mbSawmill = new MeshBuilder();
+    const millU = 43.2; // centered nicely inside 38..48 with operator space & log loading side!
+    const bedLen = 24.0;
+    const bedY = 1.65;
+    // Steel track rails & cross bunks
+    mbSawmill.addBox(ux(millU - 1.3), bedY, -2.0, 0.25, 0.35, bedLen, C.millSteel);
+    mbSawmill.addBox(ux(millU + 1.3), bedY, -2.0, 0.25, 0.35, bedLen, C.millSteel);
+    for (let zb = -13; zb <= 9; zb += 2.75) {
+      mbSawmill.addBox(ux(millU), bedY - 0.1, zb, 2.9, 0.22, 0.25, C.millSteel);
+      mbSawmill.addBox(ux(millU - 1.2), bedY * 0.5, zb, 0.2, bedY, 0.2, C.millSteel);
+      mbSawmill.addBox(ux(millU + 1.2), bedY * 0.5, zb, 0.2, bedY, 0.2, C.millSteel);
+    }
+    // Big rough Oak/Cedar log sitting on sawmill bunks (16' long, 22" dia!)
+    mbSawmill.addCylZ(ux(millU), bedY + 1.05, -2.5, 0.92, 16.0, 14, C.logBark);
+    // Band-saw 4-post carriage head + engine + blade shroud (~6'-4" tall)
+    const headZ = -6.0;
+    for (const du of [-1.4, 1.4]) {
+      for (const dz of [-0.9, 0.9]) {
+        mbSawmill.addBox(ux(millU + du), bedY + 2.5, headZ + dz, 0.18, 4.9, 0.18, C.millSteel);
+      }
+    }
+    mbSawmill.addBox(ux(millU), bedY + 4.95, headZ, 3.1, 0.25, 2.0, C.millSteel); // top tie
+    mbSawmill.addBox(ux(millU), bedY + 2.9, headZ, 3.8, 1.35, 1.2, C.millOrange); // band wheel shroud
+    mbSawmill.addBox(ux(millU - 1.6), bedY + 3.6, headZ + 0.5, 1.1, 1.0, 1.0, C.steel); // 25hp engine
+    // Stacked freshly-milled lumber pile at tail end of 40' wing (z = +11..+19)
+    for (let row = 0; row < 4; row++) {
+      mbSawmill.addBox(ux(millU), 0.7 + row * 0.58, 14.5, 3.4, 0.42, 8.0, row % 2 === 0 ? C.oakCore : C.cedar);
+    }
+
+    // 5. Sawmill 10'-0" x 9'-6" Clear Envelope Volume (Green translucent + wireframe)
+    const mbEnv = new MeshBuilder();
+    const lbEnv = new LineBuilder();
+    mbEnv.addBox(ux(43.0), sillTop * 0.5, 0, 9.8, sillTop - 0.1, 39.8, C.envFill);
+    lbEnv.addWireBox(ux(38.1), 0.08, -19.9, ux(47.9), sillTop - 0.05, 19.9, C.envLine);
+
+    // 6. Scale Farm Tractor w/ Cab & Loader in 30' Center Bay (~10' tall cab)
+    const mbTractor = new MeshBuilder();
+    const tu = 12.0, tz = 2.0;
+    // Chassis & hood
+    mbTractor.addBox(ux(tu), 3.6, tz - 1.5, 3.4, 2.4, 8.2, C.tractor);
+    // ROPS Cab (~9'-6" tall — shows huge clearance under 13'-4" tie chord!)
+    mbTractor.addBox(ux(tu), 7.2, tz + 1.2, 4.2, 4.8, 4.4, [0.16, 0.54, 0.30, 0.75]);
+    mbTractor.addBox(ux(tu), 9.7, tz + 1.2, 4.5, 0.35, 4.8, C.tractor);
+    // Front & rear tires
+    mbTractor.addBox(ux(tu - 2.3), 2.3, tz + 2.0, 1.2, 4.6, 4.6, C.tire);
+    mbTractor.addBox(ux(tu + 2.3), 2.3, tz + 2.0, 1.2, 4.6, 4.6, C.tire);
+    mbTractor.addBox(ux(tu - 2.0), 1.5, tz - 4.2, 0.9, 3.0, 3.0, C.tire);
+    mbTractor.addBox(ux(tu + 2.0), 1.5, tz - 4.2, 0.9, 3.0, 3.0, C.tire);
+    // Loader arms + pallet forks
+    mbTractor.addBox(ux(tu - 1.9), 3.2, tz - 6.0, 0.35, 0.5, 6.2, C.steel);
+    mbTractor.addBox(ux(tu + 1.9), 3.2, tz - 6.0, 0.35, 0.5, 6.2, C.steel);
+    mbTractor.addBox(ux(tu), 1.8, tz - 9.4, 4.6, 2.0, 0.3, C.steel);
+    mbTractor.addBox(ux(tu - 1.2), 0.9, tz - 11.4, 0.35, 0.18, 4.0, C.steel);
+    mbTractor.addBox(ux(tu + 1.2), 0.9, tz - 11.4, 0.35, 0.18, 4.0, C.steel);
+
+    meshes = {
+      base: mbBase.build(),
+      grid: lbGrid.build(),
+      steel: mbSteel.build(),
+      purlins: mbPurlins.build(),
+      roofSolid: buildRoof(false),
+      roofGlass: buildRoof(true),
+      sawmill: mbSawmill.build(),
+      envFill: mbEnv.build(),
+      envLine: lbEnv.build(),
+      tractor: mbTractor.build(),
+    };
+  }
+
+  // --- Camera & Smooth Animation ---
+  const cam = {
+    yaw: 0.62, pitch: 0.34, dist: 76,
+    tx: 2.0, ty: 8.5, tz: 0.0,
+    tYaw: 0.62, tPitch: 0.34, tDist: 76,
+    tTx: 2.0, tTy: 8.5, tTz: 0.0,
+  };
+  const VIEWS = {
+    hero:       { yaw: 0.62,  pitch: 0.33, dist: 76, tx: 2.0,  ty: 8.5,  tz: 0.0 },
+    sawmill:    { yaw: 1.05,  pitch: 0.16, dist: 44, tx: 22.0, ty: 6.5,  tz: 2.0 },
+    section:    { yaw: 0.0,   pitch: 0.04, dist: 72, tx: 0.0,  ty: 9.2,  tz: 0.0 },
+    cantilever: { yaw: 0.42,  pitch: 0.14, dist: 28, tx: 20.5, ty: 10.2, tz: 11.8 },
+    under:      { yaw: 0.12,  pitch: 0.08, dist: 38, tx: -4.0, ty: 8.5,  tz: -4.0 },
+    top:        { yaw: 0.0,   pitch: 1.48, dist: 84, tx: 0.0,  ty: 8.0,  tz: 0.0 },
+  };
+  function setView(name) {
+    const v = VIEWS[name];
+    if (!v) return;
+    cam.tYaw = v.yaw; cam.tPitch = v.pitch; cam.tDist = v.dist;
+    cam.tTx = v.tx; cam.tTy = v.ty; cam.tTz = v.tz;
+    document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === name));
+  }
+
+  // --- Pointer / Touch Orbit + Pan + Pinch ---
+  const ptrs = new Map();
+  let lastPinch = 0, lastCenter = null, dragMode = null;
+
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  canvas.addEventListener('pointerdown', e => {
+    canvas.setPointerCapture(e.pointerId);
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, btn: e.button });
+    if (ptrs.size === 1) {
+      dragMode = (e.button === 2 || e.shiftKey) ? 'pan' : 'orbit';
+    } else if (ptrs.size === 2) {
+      const a = [...ptrs.values()];
+      lastPinch = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+      lastCenter = { x: (a[0].x + a[1].x)*0.5, y: (a[0].y + a[1].y)*0.5 };
+    }
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (!ptrs.has(e.pointerId)) return;
+    const prev = ptrs.get(e.pointerId);
+    const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY, btn: prev.btn });
+
+    if (ptrs.size === 1) {
+      if (dragMode === 'orbit') {
+        cam.tYaw -= dx * 0.0068;
+        cam.tPitch = Math.max(-0.08, Math.min(1.52, cam.tPitch + dy * 0.0062));
+      } else {
+        const s = cam.dist * 0.0014;
+        const rx = Math.cos(cam.yaw), rz = -Math.sin(cam.yaw);
+        cam.tTx -= dx * s * rx;
+        cam.tTz -= dx * s * rz;
+        cam.tTy = Math.max(1.0, Math.min(24.0, cam.tTy + dy * s));
+      }
+    } else if (ptrs.size === 2) {
+      const a = [...ptrs.values()];
+      const d = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
+      const c = { x: (a[0].x + a[1].x)*0.5, y: (a[0].y + a[1].y)*0.5 };
+      if (lastPinch > 0) {
+        cam.tDist = Math.max(14, Math.min(150, cam.tDist * (lastPinch / d)));
+      }
+      if (lastCenter) {
+        const s = cam.dist * 0.0014;
+        const rx = Math.cos(cam.yaw), rz = -Math.sin(cam.yaw);
+        cam.tTx -= (c.x - lastCenter.x) * s * rx;
+        cam.tTz -= (c.x - lastCenter.x) * s * rz;
+        cam.tTy = Math.max(1.0, Math.min(24.0, cam.tTy + (c.y - lastCenter.y) * s));
+      }
+      lastPinch = d; lastCenter = c;
+    }
+  });
+  const endPtr = e => {
+    ptrs.delete(e.pointerId);
+    if (ptrs.size < 2) { lastPinch = 0; lastCenter = null; }
+  };
+  canvas.addEventListener('pointerup', endPtr);
+  canvas.addEventListener('pointercancel', endPtr);
+  canvas.addEventListener('wheel', e => {
+    e.preventDefault();
+    cam.tDist = Math.max(14, Math.min(150, cam.tDist * (1 + e.deltaY * 0.001)));
+  }, { passive: false });
+
+  // --- UI Bindings ---
+  document.getElementById('btnMenu').onclick = () => {
+    document.getElementById('panelRight').classList.toggle('open');
+  };
+  document.getElementById('btnStd').onclick = () => {
+    state.isHC = false;
+    document.getElementById('btnStd').classList.add('active');
+    document.getElementById('btnHC').classList.remove('active');
+    buildScene();
+  };
+  document.getElementById('btnHC').onclick = () => {
+    state.isHC = true;
+    document.getElementById('btnHC').classList.add('active');
+    document.getElementById('btnStd').classList.remove('active');
+    buildScene();
+  };
+  document.querySelectorAll('[data-view]').forEach(b => {
+    b.onclick = () => setView(b.dataset.view);
+  });
+  document.querySelectorAll('[data-roof]').forEach(b => {
+    b.onclick = () => {
+      state.roofMode = b.dataset.roof;
+      document.querySelectorAll('[data-roof]').forEach(x => x.classList.toggle('active', x.dataset.roof === state.roofMode));
+    };
+  });
+  document.getElementById('chkPurlins').onchange  = e => state.purlins  = e.target.checked;
+  document.getElementById('chkSteel').onchange    = e => state.steel    = e.target.checked;
+  document.getElementById('chkSawmill').onchange  = e => state.sawmill  = e.target.checked;
+  document.getElementById('chkEnvelope').onchange = e => state.envelope = e.target.checked;
+  document.getElementById('chkTractor').onchange  = e => state.tractor  = e.target.checked;
+
+  // --- Draw Helpers ---
+  function drawMesh(m) {
+    if (!m || !m.count) return;
+    gl.uniform1f(locIsLine, 0.0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, m.bPos);
+    gl.enableVertexAttribArray(locPos);
+    gl.vertexAttribPointer(locPos, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, m.bNorm);
+    gl.enableVertexAttribArray(locNorm);
+    gl.vertexAttribPointer(locNorm, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, m.bCol);
+    gl.enableVertexAttribArray(locCol);
+    gl.vertexAttribPointer(locCol, 4, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, m.count);
+  }
+  function drawLines(l) {
+    if (!l || !l.count) return;
+    gl.uniform1f(locIsLine, 1.0);
+    gl.disableVertexAttribArray(locNorm);
+    gl.vertexAttrib3f(locNorm, 0, 1, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, l.bPos);
+    gl.enableVertexAttribArray(locPos);
+    gl.vertexAttribPointer(locPos, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, l.bCol);
+    gl.enableVertexAttribArray(locCol);
+    gl.vertexAttribPointer(locCol, 4, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.LINES, 0, l.count);
+  }
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.floor(window.innerWidth * dpr);
+    const h = Math.floor(window.innerHeight * dpr);
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w; canvas.height = h;
+      gl.viewport(0, 0, w, h);
+    }
+  }
+  window.addEventListener('resize', resize);
+
+  buildScene();
+  resize();
+
+  function frame() {
+    resize();
+    // Smooth damping
+    const k = 0.14;
+    cam.yaw   += (cam.tYaw - cam.yaw) * k;
+    cam.pitch += (cam.tPitch - cam.pitch) * k;
+    cam.dist  += (cam.tDist - cam.dist) * k;
+    cam.tx    += (cam.tTx - cam.tx) * k;
+    cam.ty    += (cam.tTy - cam.ty) * k;
+    cam.tz    += (cam.tTz - cam.tz) * k;
+
+    const ex = cam.tx + cam.dist * Math.cos(cam.pitch) * Math.sin(cam.yaw);
+    const ey = cam.ty + cam.dist * Math.sin(cam.pitch);
+    const ez = cam.tz + cam.dist * Math.cos(cam.pitch) * Math.cos(cam.yaw);
+
+    const aspect = canvas.width / Math.max(1, canvas.height);
+    const proj = mat4Persp(44 * Math.PI / 180, aspect, 0.5, 450);
+    const view = mat4LookAt([ex, ey, ez], [cam.tx, cam.ty, cam.tz], [0, 1, 0]);
+    const mvp = mat4Mul(proj, view);
+
+    gl.clearColor(0.06, 0.09, 0.15, 1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+
+    gl.uniformMatrix4fv(locMVP, false, mvp);
+
+    // Opaque pass
+    drawMesh(meshes.base);
+    if (state.steel)   drawMesh(meshes.steel);
+    if (state.purlins) drawMesh(meshes.purlins);
+    if (state.sawmill) drawMesh(meshes.sawmill);
+    if (state.tractor) drawMesh(meshes.tractor);
+    if (state.roofMode === 'solid') drawMesh(meshes.roofSolid);
+
+    // Lines + Translucent pass
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    drawLines(meshes.grid);
+
+    gl.depthMask(false);
+    if (state.envelope) {
+      drawMesh(meshes.envFill);
+      drawLines(meshes.envLine);
+    }
+    if (state.roofMode === 'glass') {
+      drawMesh(meshes.roofGlass);
+    }
+    gl.depthMask(true);
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
